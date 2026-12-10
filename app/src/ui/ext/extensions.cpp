@@ -1589,13 +1589,32 @@ void start(Extension &e)
 
 // the built-in ad blocker's lists (data/adblock: EasyList, EasyPrivacy), compiled once into the
 // filter store; later starts load them
+// Cloudflare Turnstile and Managed Challenge need their own scripts/frames to load.
+// These narrow exceptions let the real challenge run; they do not solve it, forge tokens,
+// or suppress verification. Keep them after EasyList/EasyPrivacy so ignore-previous-rules
+// can undo only matching network blocks.
+std::string cloudflare_compatible_rules(std::string json)
+{
+    const size_t close = json.find_last_not_of(" \t\r\n");
+    if (close == std::string::npos || json[close] != ']')
+        return json;
+    const size_t open = json.find_first_not_of(" \t\r\n");
+    if (open == std::string::npos || json[open] != '[')
+        return json;
+    const size_t first = json.find_first_not_of(" \t\r\n", open + 1);
+    const bool empty = first == close;
+    static const char *const exceptions = R"JSON({"trigger":{"url-filter":"^[a-z][a-z0-9.+-]*://([^/:]*\\.)?challenges\\.cloudflare\\.com/"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":".*cdn-cgi/challenge-platform.*"},"action":{"type":"ignore-previous-rules"}})JSON";
+    json.insert(close, std::string(empty ? "" : ",") + exceptions);
+    return json;
+}
+
 void compile_adblock()
 {
     for (const char *list : { "easylist", "easyprivacy" }) {
         const std::string id = std::string("adblock-") + list;
         if (filters.count(id))
             continue;
-        const std::string json = read_text(std::string("/app0/wisp/adblock/") + list + ".json");
+        const std::string json = cloudflare_compatible_rules(read_text(std::string("/app0/wisp/adblock/") + list + ".json"));
         if (!json.empty())
             compile_rules(id, json);
     }
